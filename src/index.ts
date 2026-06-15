@@ -1,11 +1,13 @@
+import "dotenv/config";
 import express from "express";
+import { eq } from "drizzle-orm";
+import { db } from "./db/index.js";
+import { urls } from "./db/schema.js";
 
 const app = express();
 const port = process.env.PORT ?? 3000;
 
 app.use(express.json());
-
-const urlMap = new Map<string, string>();
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -19,6 +21,14 @@ function encodeId(id: number): string {
   return result.split("").reverse().join("");
 }
 
+function decodeShortUrl(shortUrl: string): number {
+  let id = 0;
+  for (const char of shortUrl) {
+    id = id * 62 + ALPHABET.indexOf(char);
+  }
+  return id;
+}
+
 app.post("/encode", (req, res) => {
   const { id } = req.body;
 
@@ -30,7 +40,7 @@ app.post("/encode", (req, res) => {
   res.json({ encoded: encodeId(id) });
 });
 
-app.post("/shorten", (req, res) => {
+app.post("/shorten", async (req, res) => {
   const { url } = req.body;
 
   if (!url || typeof url !== "string") {
@@ -51,25 +61,29 @@ app.post("/shorten", (req, res) => {
     return;
   }
 
-  const id = urlMap.size;
+  const [{ id }] = await db
+    .insert(urls)
+    .values({ longUrl: url })
+    .returning({ id: urls.id });
+
   const shortCode = encodeId(id);
   const shortUrl = `${req.protocol}://${req.get("host")}/${shortCode}`;
-
-  urlMap.set(shortCode, url);
 
   res.status(201).json({ shortUrl, originalUrl: url });
 });
 
-app.get("/:shortUrl", (req, res) => {
+app.get("/:shortUrl", async (req, res) => {
   const { shortUrl } = req.params;
-  const original = urlMap.get(shortUrl);
+  const id = decodeShortUrl(shortUrl);
 
-  if (!original) {
+  const [row] = await db.select().from(urls).where(eq(urls.id, id));
+
+  if (!row) {
     res.status(404).json({ error: "short URL not found" });
     return;
   }
 
-  res.redirect(301, original);
+  res.redirect(301, row.longUrl);
 });
 
 app.listen(port, () => {
