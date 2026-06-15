@@ -12,6 +12,7 @@
     "db:start": "docker compose up -d",
     "db:seed": "tsx src/seed.ts",
     "db:update-urls": "tsx src/update-urls.ts",
+    "benchmark": "node benchmark.js",
     "db:stop": "docker compose down"
   },
   "keywords": [],
