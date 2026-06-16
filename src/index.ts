@@ -1,11 +1,17 @@
 import "dotenv/config";
 import express from "express";
 import { eq } from "drizzle-orm";
-import { db } from "./db/index.js";
-import { urls } from "./db/schema.js";
+import { db, pgConnectionReuseMode, pgPoolSize, sql } from "./db/index";
+import { urls } from "./db/schema";
 
 const app = express();
 const port = process.env.PORT ?? 3000;
+const configuredShortenTimingSampleRate = parseInt(process.env.SHORTEN_TIMING_SAMPLE_RATE ?? "10", 10);
+const shortenTimingSampleRate =
+  Number.isInteger(configuredShortenTimingSampleRate) && configuredShortenTimingSampleRate > 0
+    ? configuredShortenTimingSampleRate
+    : 10;
+let shortenRequestCount = 0;
 
 app.use(express.json());
 
@@ -41,9 +47,13 @@ app.post("/encode", (req, res) => {
 });
 
 app.post("/shorten", async (req, res) => {
+  const handlerStart = performance.now();
+  const requestNumber = ++shortenRequestCount;
+  console.log("POST /shorten body:", JSON.stringify(req.body));
   const { url } = req.body;
 
   if (!url || typeof url !== "string") {
+    console.log("  → 400: missing url");
     res.status(400).json({ error: "url is required and must be a string" });
     return;
   }
@@ -52,23 +62,47 @@ app.post("/shorten", async (req, res) => {
   try {
     parsed = new URL(url);
   } catch {
+    console.log("  → 400: invalid URL");
     res.status(400).json({ error: "url must be a valid URL" });
     return;
   }
 
   if (!["http:", "https:"].includes(parsed.protocol)) {
+    console.log("  → 400: bad protocol");
     res.status(400).json({ error: "url must use http or https protocol" });
     return;
   }
 
-  const [{ id }] = await db
-    .insert(urls)
-    .values({ longUrl: url })
-    .returning({ id: urls.id });
+  const acquireStart = performance.now();
+  const reserved = await sql.reserve();
+  const acquireMs = performance.now() - acquireStart;
+
+  let id: number;
+  let insertMs = 0;
+  try {
+    const insertStart = performance.now();
+    const [row] = await reserved<{ id: number }[]>`
+      insert into urls (long_url)
+      values (${url})
+      returning id
+    `;
+    insertMs = performance.now() - insertStart;
+    id = row.id;
+  } finally {
+    reserved.release();
+  }
 
   const shortCode = encodeId(id);
   const shortUrl = `${req.protocol}://${req.get("host")}/${shortCode}`;
 
+  const totalMs = performance.now() - handlerStart;
+  if (requestNumber === 1 || requestNumber % shortenTimingSampleRate === 0) {
+    console.log(
+      `  timing #${requestNumber}: db acquire ${acquireMs.toFixed(2)} ms, insert ${insertMs.toFixed(2)} ms, total handler ${totalMs.toFixed(2)} ms`,
+    );
+  }
+
+  console.log("  → 201: inserted id", id);
   res.status(201).json({ shortUrl, originalUrl: url });
 });
 
@@ -88,4 +122,6 @@ app.get("/:shortUrl", async (req, res) => {
 
 app.listen(port, () => {
   console.log(`Server running at http://localhost:${port}`);
+  console.log(`Postgres pool size: ${pgPoolSize}`);
+  console.log(`Postgres connection mode: ${pgConnectionReuseMode}`);
 });
