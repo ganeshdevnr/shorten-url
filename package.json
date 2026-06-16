@@ -9,15 +9,19 @@
     "start": "node dist/index.js",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
-    "db:start": "docker compose up -d",
+    "docker:db:start": "docker compose up -d db",
+    "docker:db:stop": "docker compose stop db",
+    "db:start": "docker compose up -d db",
     "db:seed": "tsx src/seed.ts",
     "db:update-urls": "tsx src/update-urls.ts",
     "benchmark": "node benchmark.js",
     "benchmark:get": "node benchmark-read.js",
     "benchmark:get:random": "node benchmark-read.js --mode random --concurrency 100",
-    "benchmark:get:same": "node benchmark-read.js --mode same",
+    "benchmark:get:same": "node benchmark-read.js --mode same --concurrency 100",
+    "redis:start": "docker compose up -d redis",
+    "redis:stop": "docker compose stop redis",
     "db:reset": "tsx src/db/drop-tables.ts && npx drizzle-kit push",
-    "db:stop": "docker compose down"
+    "db:stop": "docker compose stop db"
   },
   "keywords": [],
   "author": "",
@@ -26,7 +30,8 @@
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
     "express": "^5.2.1",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.9",
+    "redis": "^6.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

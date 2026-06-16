@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import { connectRedis, redis, redisCacheTtlSeconds, redisUrl } from "./cache";
 import { pgConnectionReuseMode, pgPoolSize, sql } from "./db/index";
 
 const app = express();
@@ -115,6 +116,24 @@ app.get("/:shortUrl", async (req, res) => {
   const requestNumber = ++readRequestCount;
   const { shortUrl } = req.params;
   const id = decodeShortUrl(shortUrl);
+  const cacheKey = `short:${shortUrl}`;
+
+  const redisGetStart = performance.now();
+  const cachedLongUrl = await redis.get(cacheKey);
+  const redisGetMs = performance.now() - redisGetStart;
+
+  if (cachedLongUrl) {
+    const totalMs = performance.now() - handlerStart;
+
+    if (requestNumber === 1 || requestNumber % readTimingSampleRate === 0) {
+      console.log(
+        `  GET /${shortUrl} timing #${requestNumber}: cache hit, redis get ${redisGetMs.toFixed(2)} ms, total handler ${totalMs.toFixed(2)} ms`,
+      );
+    }
+
+    res.redirect(301, cachedLongUrl);
+    return;
+  }
 
   const acquireStart = performance.now();
   const reserved = await sql.reserve();
@@ -135,11 +154,18 @@ app.get("/:shortUrl", async (req, res) => {
     reserved.release();
   }
 
+  let redisSetMs = 0;
+  if (row) {
+    const redisSetStart = performance.now();
+    await redis.set(cacheKey, row.longUrl, { expiration: { type: "EX", value: redisCacheTtlSeconds } });
+    redisSetMs = performance.now() - redisSetStart;
+  }
+
   const totalMs = performance.now() - handlerStart;
 
   if (requestNumber === 1 || requestNumber % readTimingSampleRate === 0) {
     console.log(
-      `  GET /${shortUrl} timing #${requestNumber}: pool acquire ${acquireMs.toFixed(2)} ms, query execute ${queryMs.toFixed(2)} ms, total handler ${totalMs.toFixed(2)} ms`,
+      `  GET /${shortUrl} timing #${requestNumber}: cache miss, redis get ${redisGetMs.toFixed(2)} ms, pool acquire ${acquireMs.toFixed(2)} ms, query execute ${queryMs.toFixed(2)} ms, redis set ${redisSetMs.toFixed(2)} ms, total handler ${totalMs.toFixed(2)} ms`,
     );
   }
 
@@ -151,8 +177,12 @@ app.get("/:shortUrl", async (req, res) => {
   res.redirect(301, row.longUrl);
 });
 
+await connectRedis();
+
 app.listen(port, () => {
   console.log(`Server running at http://localhost:${port}`);
   console.log(`Postgres pool size: ${pgPoolSize}`);
   console.log(`Postgres connection mode: ${pgConnectionReuseMode}`);
+  console.log(`Redis URL: ${redisUrl}`);
+  console.log(`Redis cache TTL: ${redisCacheTtlSeconds}s`);
 });
