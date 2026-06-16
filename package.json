@@ -13,6 +13,9 @@
     "db:seed": "tsx src/seed.ts",
     "db:update-urls": "tsx src/update-urls.ts",
     "benchmark": "node benchmark.js",
+    "benchmark:get": "node benchmark-read.js",
+    "benchmark:get:random": "node benchmark-read.js --mode random --concurrency 100",
+    "benchmark:get:same": "node benchmark-read.js --mode same",
     "db:reset": "tsx src/db/drop-tables.ts && npx drizzle-kit push",
     "db:stop": "docker compose down"
   },

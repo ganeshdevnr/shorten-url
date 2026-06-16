@@ -2,8 +2,11 @@ import "dotenv/config";
 import { db } from "./db/index.js";
 import { urls } from "./db/schema.js";
 
-const TOTAL = 1_000_000;
-const BATCH = 10_000;
+const configuredTotal = parseInt(process.env.SEED_TOTAL ?? "10000", 10);
+const configuredBatch = parseInt(process.env.SEED_BATCH ?? "1000", 10);
+
+const TOTAL = Number.isInteger(configuredTotal) && configuredTotal > 0 ? configuredTotal : 10_000;
+const BATCH = Number.isInteger(configuredBatch) && configuredBatch > 0 ? configuredBatch : 1_000;
 const BASE_URL = "http://example.com";
 
 const batches = Math.ceil(TOTAL / BATCH);

@@ -1,8 +1,6 @@
 import "dotenv/config";
 import express from "express";
-import { eq } from "drizzle-orm";
-import { db, pgConnectionReuseMode, pgPoolSize, sql } from "./db/index";
-import { urls } from "./db/schema";
+import { pgConnectionReuseMode, pgPoolSize, sql } from "./db/index";
 
 const app = express();
 const port = process.env.PORT ?? 3000;
@@ -11,7 +9,13 @@ const shortenTimingSampleRate =
   Number.isInteger(configuredShortenTimingSampleRate) && configuredShortenTimingSampleRate > 0
     ? configuredShortenTimingSampleRate
     : 10;
+const configuredReadTimingSampleRate = parseInt(process.env.READ_TIMING_SAMPLE_RATE ?? "10", 10);
+const readTimingSampleRate =
+  Number.isInteger(configuredReadTimingSampleRate) && configuredReadTimingSampleRate > 0
+    ? configuredReadTimingSampleRate
+    : 10;
 let shortenRequestCount = 0;
+let readRequestCount = 0;
 
 app.use(express.json());
 
@@ -107,10 +111,37 @@ app.post("/shorten", async (req, res) => {
 });
 
 app.get("/:shortUrl", async (req, res) => {
+  const handlerStart = performance.now();
+  const requestNumber = ++readRequestCount;
   const { shortUrl } = req.params;
   const id = decodeShortUrl(shortUrl);
 
-  const [row] = await db.select().from(urls).where(eq(urls.id, id));
+  const acquireStart = performance.now();
+  const reserved = await sql.reserve();
+  const acquireMs = performance.now() - acquireStart;
+
+  let row: { longUrl: string } | undefined;
+  let queryMs = 0;
+  try {
+    const queryStart = performance.now();
+    [row] = await reserved<{ longUrl: string }[]>`
+      select long_url as "longUrl"
+      from urls
+      where id = ${id}
+      limit 1
+    `;
+    queryMs = performance.now() - queryStart;
+  } finally {
+    reserved.release();
+  }
+
+  const totalMs = performance.now() - handlerStart;
+
+  if (requestNumber === 1 || requestNumber % readTimingSampleRate === 0) {
+    console.log(
+      `  GET /${shortUrl} timing #${requestNumber}: pool acquire ${acquireMs.toFixed(2)} ms, query execute ${queryMs.toFixed(2)} ms, total handler ${totalMs.toFixed(2)} ms`,
+    );
+  }
 
   if (!row) {
     res.status(404).json({ error: "short URL not found" });
