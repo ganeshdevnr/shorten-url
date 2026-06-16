@@ -1,9 +1,16 @@
 import "dotenv/config";
+import { metrics, trace } from "@opentelemetry/api";
 import express from "express";
 import { pgConnectionReuseMode, pgPoolSize, sql } from "./db/index";
 
 const app = express();
-const port = process.env.PORT ?? 3000;
+const tracer = trace.getTracer("url-shortener");
+const meter = metrics.getMeter("url-shortener");
+const httpRequestDurationMs = meter.createHistogram("http_request_duration_ms", {
+  description: "Total HTTP request duration",
+  unit: "ms",
+});
+const port = process.env.PORT ?? 8000;
 const configuredShortenTimingSampleRate = parseInt(process.env.SHORTEN_TIMING_SAMPLE_RATE ?? "10", 10);
 const shortenTimingSampleRate =
   Number.isInteger(configuredShortenTimingSampleRate) && configuredShortenTimingSampleRate > 0
@@ -16,6 +23,19 @@ const readTimingSampleRate =
     : 10;
 let shortenRequestCount = 0;
 let readRequestCount = 0;
+
+app.use((req, res, next) => {
+  const start = performance.now();
+
+  res.on("finish", () => {
+    httpRequestDurationMs.record(performance.now() - start, {
+      method: req.method,
+      status_code: res.statusCode,
+    });
+  });
+
+  next();
+});
 
 app.use(express.json());
 
@@ -78,18 +98,30 @@ app.post("/shorten", async (req, res) => {
   }
 
   const acquireStart = performance.now();
-  const reserved = await sql.reserve();
+  const reserved = await tracer.startActiveSpan("pool.acquire", async (span) => {
+    try {
+      return await sql.reserve();
+    } finally {
+      span.end();
+    }
+  });
   const acquireMs = performance.now() - acquireStart;
 
   let id: number;
   let insertMs = 0;
   try {
     const insertStart = performance.now();
-    const [row] = await reserved<{ id: number }[]>`
-      insert into urls (long_url)
-      values (${url})
-      returning id
-    `;
+    const [row] = await tracer.startActiveSpan("db.query", async (span) => {
+      try {
+        return await reserved<{ id: number }[]>`
+          insert into urls (long_url)
+          values (${url})
+          returning id
+        `;
+      } finally {
+        span.end();
+      }
+    });
     insertMs = performance.now() - insertStart;
     id = row.id;
   } finally {

@@ -1,6 +1,6 @@
 import autocannon from "autocannon";
 
-const BASE_URL = process.env.BASE_URL ?? "http://localhost:3000";
+const BASE_URL = process.env.BASE_URL ?? "http://localhost:8000";
 const DEFAULT_CONCURRENCY = "10";
 const DEFAULT_DURATION = 30;
 
